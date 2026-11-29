@@ -3,7 +3,7 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from config import AUTHOR_NAME_AR, AUTHOR_NAME_EN, LINKS, LOW_CONFIDENCE_THRESHOLD
+from config import LOW_CONFIDENCE_THRESHOLD
 from disease_info import DISEASES
 from model_utils import model_files_exist, predict_image
 from translations import TEXTS
@@ -31,16 +31,6 @@ st.markdown(
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap');
 html, body, .stApp, .stMarkdown, button, label, p, h1, h2, h3, h4 {{ font-family: 'Cairo', sans-serif; }}
 {rtl_css}
-.author-card {{
-    margin-top: 2.5rem; padding: 1.2rem 1rem; border-radius: 16px; text-align: center;
-    background: linear-gradient(135deg, #6C4DF6 0%, #3B82F6 100%); color: #fff;
-}}
-.author-card .name {{ font-size: 1.2rem; font-weight: 700; margin: .2rem 0 .8rem; }}
-.author-card a {{
-    display: inline-block; margin: .2rem .3rem; padding: .35rem .9rem; border-radius: 999px;
-    background: rgba(255,255,255,.18); color: #fff !important; text-decoration: none; font-weight: 600;
-}}
-.author-card a:hover {{ background: rgba(255,255,255,.32); }}
 .result-box {{
     padding: 1rem 1.2rem; border-radius: 14px; border: 1px solid rgba(108,77,246,.35);
     background: rgba(108,77,246,.08); margin-bottom: 1rem;
@@ -51,26 +41,6 @@ html, body, .stApp, .stMarkdown, button, label, p, h1, h2, h3, h4 {{ font-family
 """,
     unsafe_allow_html=True,
 )
-
-
-def author_card():
-    name = AUTHOR_NAME_AR if lang == "ar" else AUTHOR_NAME_EN
-    links = "".join(
-        f'<a href="{url}" target="_blank" rel="noopener noreferrer">{label}</a>'
-        for label, url in LINKS.items()
-        if url
-    )
-    st.markdown(
-        f"""
-<div class="author-card">
-  <div>{t['built_by']}</div>
-  <div class="name">{name}</div>
-  <div>{t['follow_me']}</div>
-  <div>{links}</div>
-</div>
-""",
-        unsafe_allow_html=True,
-    )
 
 
 def bullets(items):
@@ -98,7 +68,13 @@ def home_page():
         return
 
     with st.spinner(t["analyzing"]):
-        top, conf, probs = predict_image(image)
+        top, conf, probs, out_of_dist = predict_image(image)
+
+    # رفض أي صورة مش أشعة MRI للمخ
+    if out_of_dist:
+        st.error(t["not_mri"])
+        st.warning(t["disclaimer"])
+        return
 
     info = DISEASES.get(top, {}).get(lang, {"name": top, "what": "", "symptoms": [], "treatment": ""})
 
@@ -157,5 +133,3 @@ if page == "home":
     home_page()
 else:
     about_page()
-
-author_card()

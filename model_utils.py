@@ -11,6 +11,7 @@ from config import IMG_SIZE
 BASE_DIR = Path(__file__).parent
 MODEL_PATH = BASE_DIR / "model" / "brain_tumor_model.keras"
 CLASSES_PATH = BASE_DIR / "model" / "class_names.json"
+OOD_PATH = BASE_DIR / "model" / "ood_stats.npz"  # بيطلع من النوتبوك، بيستخدم لرفض الصور الغلط
 
 
 def normalize_name(name: str) -> str:
@@ -36,7 +37,16 @@ def load_model_and_classes():
     model = keras.models.load_model(MODEL_PATH, compile=False)
     with open(CLASSES_PATH, encoding="utf-8") as f:
         class_names = json.load(f)
-    return model, [normalize_name(c) for c in class_names]
+
+    # موديل بيرجّع (الاحتمالات + الـ features) في نفس المرة، عشان فحص الصور الغلط
+    gap = next(l for l in model.layers if isinstance(l, keras.layers.GlobalAveragePooling2D))
+    feat_model = keras.Model(model.input, [model.output, gap.output])
+
+    ood = None
+    if OOD_PATH.exists():
+        d = np.load(OOD_PATH)
+        ood = (d["means"].astype("float64"), d["precision"].astype("float64"), float(d["threshold"]))
+    return feat_model, [normalize_name(c) for c in class_names], ood
 
 
 def preprocess(image: Image.Image) -> np.ndarray:
@@ -45,10 +55,21 @@ def preprocess(image: Image.Image) -> np.ndarray:
     return np.expand_dims(arr, axis=0)
 
 
+def mahalanobis_min(feat: np.ndarray, means: np.ndarray, precision: np.ndarray) -> float:
+    """أقل مسافة (Mahalanobis) بين الصورة ومتوسط أي تصنيف من تصنيفات التدريب."""
+    diff = feat[None, :] - means          # (classes, features)
+    return float((diff @ precision * diff).sum(axis=1).min())
+
+
 def predict_image(image: Image.Image):
-    """يرجع (اسم الصنف الأعلى، ثقته، قاموس بكل الاحتمالات)."""
-    model, classes = load_model_and_classes()
-    probs = model.predict(preprocess(image), verbose=0)[0]
-    probs = {c: float(p) for c, p in zip(classes, probs)}
+    """يرجع (اسم الصنف الأعلى، ثقته، قاموس بكل الاحتمالات، هل الصورة غريبة عن أشعة المخ؟)."""
+    model, classes, ood = load_model_and_classes()
+    probs, feats = model.predict(preprocess(image), verbose=0)
+    probs = {c: float(p) for c, p in zip(classes, probs[0])}
     top = max(probs, key=probs.get)
-    return top, probs[top], probs
+
+    out_of_dist = False
+    if ood is not None:
+        means, precision, threshold = ood
+        out_of_dist = mahalanobis_min(feats[0].astype("float64"), means, precision) > threshold
+    return top, probs[top], probs, out_of_dist
